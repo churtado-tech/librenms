@@ -32,6 +32,7 @@ use App\Models\Transceiver;
 use Illuminate\Support\Collection;
 use LibreNMS\Discovery\Neighbors\Neighbor;
 use LibreNMS\Discovery\Neighbors\PortFinder;
+use LibreNMS\Exceptions\SnmpException;
 use LibreNMS\Interfaces\Discovery\NeighborPortResolution;
 use LibreNMS\Interfaces\Discovery\TransceiverDiscovery;
 use LibreNMS\OS;
@@ -41,7 +42,14 @@ class Netgear extends OS implements NeighborPortResolution, TransceiverDiscovery
 {
     public function discoverTransceivers(): Collection
     {
-        return SnmpQuery::walk('NETGEAR-BOXSERVICES-PRIVATE-MIB::boxServicesFiberPortsOpticsInfoTable')->throwIfConnectionError()->mapTable(function ($data, $ifIndex) {
+        $response = SnmpQuery::walk('NETGEAR-BOXSERVICES-PRIVATE-MIB::boxServicesFiberPortsOpticsInfoTable')->throwIfConnectionError();
+
+        // a partial walk would delete the transceivers missing from it; an empty table is still valid
+        if (str_contains($response->stderr, 'OID not increasing')) {
+            throw new SnmpException(trim($response->stderr));
+        }
+
+        return $response->mapTable(function ($data, $ifIndex) {
             $type = $this->cleanString($data['NETGEAR-BOXSERVICES-PRIVATE-MIB::boxServicesFiberPortsOpticsInfoCompliance'] ?? null);
             // link lengths are the raw SFF-8472 values, in units of 10 m
             $length50 = (int) ($data['NETGEAR-BOXSERVICES-PRIVATE-MIB::boxServicesFiberPortsOpticsInfoLinkLength50um'] ?? 0);
